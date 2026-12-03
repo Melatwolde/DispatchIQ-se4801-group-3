@@ -94,7 +94,7 @@ export default function RegisterPage() {
             options={[
               { value: 'CUSTOMER', label: 'User (Default)' },
               { value: 'DISPATCHER', label: 'Dispatcher (Driver with Vehicle)' },
-              { value: 'ADMIN', label: 'Admin' }
+              // { value: 'ADMIN', label: 'Admin' }
             ]}
           />
 

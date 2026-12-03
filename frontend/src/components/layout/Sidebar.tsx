@@ -1,10 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { LayoutDashboard, Users, Truck, Map, Settings, LogOut, Navigation2 } from 'lucide-react';
 import styles from './Sidebar.module.css';
+import { logout } from '../../lib/server-actions/auth.actions';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -13,6 +14,8 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, role }) => {
   const pathname = usePathname();
+  const router = useRouter();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const roleMenus = {
     admin: [
@@ -28,10 +31,23 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, role }) => {
     user: [
       { name: 'Dashboard', path: '/dashboard/user', icon: LayoutDashboard },
       { name: 'My Deliveries', path: '/dashboard/user/deliveries', icon: Truck },
-    ]
+    ],
   };
 
   const navItems = roleMenus[role] || roleMenus['user'];
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      router.push('/login');
+      router.refresh();
+    } catch (error) {
+      console.error('Logout failed:', error);
+      setIsLoggingOut(false);
+    }
+  };
 
   return (
     <aside className={`${styles.sidebar} ${isOpen ? styles.open : ''}`}>
@@ -44,8 +60,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, role }) => {
         {navItems.map((item) => {
           const isActive = pathname === item.path;
           return (
-            <Link 
-              key={item.path} 
+            <Link
+              key={item.path}
               href={item.path}
               className={`${styles.navItem} ${isActive ? styles.navItemActive : ''}`}
             >
@@ -62,7 +78,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, role }) => {
           <span className={styles.userName}>Zoe</span>
           <span className={styles.userRole}>{role}</span>
         </div>
-        <button className={styles.logoutBtn} title="Logout" onClick={() => window.location.href = '/login'}>
+        <button
+          type="button"
+          className={styles.logoutBtn}
+          title="Logout"
+          onClick={handleLogout}
+          disabled={isLoggingOut}
+        >
           <LogOut size={18} />
         </button>
       </div>

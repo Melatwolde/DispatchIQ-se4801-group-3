@@ -11,9 +11,12 @@ import com.dispatchiq.backend.repository.DeliveryRepository;
 import com.dispatchiq.backend.repository.UserRepository;
 import com.dispatchiq.backend.service.AssignmentService;
 import com.dispatchiq.backend.service.DeliveryService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -21,205 +24,283 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Optional;
+import java.util.NoSuchElementException;
 import java.util.UUID;
 
 @Service
 public class InMemoryDeliveryService implements DeliveryService {
 
+    private static final Logger log = LoggerFactory.getLogger(InMemoryDeliveryService.class);
+
     private final DeliveryRepository deliveryRepository;
     private final UserRepository userRepository;
     private final AssignmentService assignmentService;
 
-    public InMemoryDeliveryService(DeliveryRepository deliveryRepository, UserRepository userRepository, AssignmentService assignmentService) {
+    public InMemoryDeliveryService(
+            DeliveryRepository deliveryRepository,
+            UserRepository userRepository,
+            AssignmentService assignmentService
+    ) {
         this.deliveryRepository = deliveryRepository;
         this.userRepository = userRepository;
         this.assignmentService = assignmentService;
     }
 
     @Override
+    @Transactional
     public DeliveryDto create(DeliveryDto dto) {
-        Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        String email = principal instanceof UserDetails userDetails ? 
-                userDetails.getUsername() : principal.toString();
-
-        User currentUser = userRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new UsernameNotFoundException("Authenticated client not found"));
-
+        User currentUser = resolveCurrentUser();
         UUID deliveryId = UUID.randomUUID();
-        System.out.println("Creating delivery with generated ID: " + deliveryId);
+        log.debug("Creating delivery {} for user {}", deliveryId, currentUser.getId());
 
         deliveryRepository.saveDeliveryWithCoords(
-            deliveryId,
-            currentUser.getId(),
-            dto.pickupAddress(),
-            dto.pickupLongitude(),
-            dto.pickupLatitude(),
-            dto.dropoffAddress(),
-            dto.dropoffLongitude(),
-            dto.dropoffLatitude(),
-            dto.requestedPickupTime() != null ? dto.requestedPickupTime().toOffsetDateTime() : null,
-            dto.deadline() != null ? dto.deadline().toOffsetDateTime() : null,
-            dto.priority() != null ? dto.priority().name() : "MEDIUM",
-            dto.status() != null ? dto.status().name() : "PENDING",
-            dto.specialInstructions()
+                deliveryId,
+                currentUser.getId(),
+                dto.pickupAddress(),
+                dto.pickupLongitude(),
+                dto.pickupLatitude(),
+                dto.dropoffAddress(),
+                dto.dropoffLongitude(),
+                dto.dropoffLatitude(),
+                dto.requestedPickupTime() != null ? dto.requestedPickupTime().toOffsetDateTime() : null,
+                dto.deadline() != null ? dto.deadline().toOffsetDateTime() : null,
+                dto.priority() != null ? dto.priority().name() : "MEDIUM",
+                dto.status() != null ? dto.status().name() : "PENDING",
+                dto.specialInstructions()
         );
 
-        System.out.println("Delivery native insert complete for ID: " + deliveryId);
         return DeliveryMapper.withId(deliveryId.toString(), dto);
     }
 
-@Override
-public DeliveryDto createFromRequest(DeliveryRequestDTO request) {
-    System.out.println("=== DELIVERY CREATION STARTED ===");
-    System.out.println("Pickup: " + request.pickupAddress());
-    System.out.println("Dropoff: " + request.dropoffAddress());
-
-    try {
-        User customer = resolveCustomer();
-        System.out.println("Customer found: " + customer.getId());
-
+    @Override
+    @Transactional
+    public DeliveryDto createFromRequest(DeliveryRequestDTO request, UUID actorId) {
+        User customer = resolveUserByIdOrContext(actorId);
         DeliveryStatus status = request.status() != null ? request.status() : DeliveryStatus.PENDING;
-
         UUID deliveryId = UUID.randomUUID();
-        System.out.println("Creating delivery with generated ID: " + deliveryId);
 
-        // Execute the native insert
+        log.info("Creating delivery {} for customer {} with status {}", deliveryId, customer.getId(), status);
+
         deliveryRepository.saveDeliveryWithCoords(
-            deliveryId,
-            customer.getId(),
-            request.pickupAddress(),
-            request.pickupLongitude(),
-            request.pickupLatitude(),
-            request.dropoffAddress(),
-            request.dropoffLongitude(),
-            request.dropoffLatitude(),
-            null,
-            null,
-            request.urgency().toPriority().name(),
-            status.name(),
-            request.notes() != null ? request.notes() : ""
+                deliveryId,
+                customer.getId(),
+                request.pickupAddress(),
+                request.pickupLongitude(),
+                request.pickupLatitude(),
+                request.dropoffAddress(),
+                request.dropoffLongitude(),
+                request.dropoffLatitude(),
+                null,
+                null,
+                request.urgency().toPriority().name(),
+                status.name(),
+                request.notes() != null ? request.notes() : ""
         );
 
-        System.out.println("Native insert executed successfully for delivery ID: " + deliveryId);
-
-        // Auto-create assignment so dispatcher can accept/reject
         try {
             AssignmentRequest assignmentReq = new AssignmentRequest(
-                deliveryId.toString(),
-                null,  // Let the system choose driver via matching algorithm
-                request.urgency().toPriority().ordinal() + 1,  // Convert to priority level
-                "Auto-assigned for dispatcher approval"
+                    deliveryId.toString(),
+                    null,
+                    request.urgency().toPriority().ordinal() + 1,
+                    "Auto-assigned for dispatcher approval"
             );
             assignmentService.assign(assignmentReq);
-            System.out.println("Auto-created assignment for delivery ID: " + deliveryId);
-        } catch (Exception e) {
-            System.err.println("⚠️ Failed to auto-create assignment for delivery: " + e.getMessage());
-            // Don't fail delivery creation if assignment fails; log and continue
+            log.debug("Auto-created assignment for delivery {}", deliveryId);
+        } catch (Exception ex) {
+            log.warn("Failed to auto-create assignment for delivery {}: {}", deliveryId, ex.getMessage());
         }
 
-        // Return proper DTO
         return new DeliveryDto(
-            deliveryId.toString(),
-            status,
-            request.pickupAddress(),
-            request.pickupLatitude(),
-            request.pickupLongitude(),
-            request.dropoffAddress(),
-            request.dropoffLatitude(),
-            request.dropoffLongitude(),
-            null,
-            null,
-            request.urgency().toPriority(),
-            request.notes()
+                deliveryId.toString(),
+                status,
+                request.pickupAddress(),
+                request.pickupLatitude(),
+                request.pickupLongitude(),
+                request.dropoffAddress(),
+                request.dropoffLatitude(),
+                request.dropoffLongitude(),
+                null,
+                null,
+                request.urgency().toPriority(),
+                request.notes()
         );
-
-    } catch (Exception e) {
-        System.err.println("❌ FAILED to create delivery: " + e.getMessage());
-        e.printStackTrace();
-        throw new RuntimeException("Failed to create delivery: " + e.getMessage(), e);
-    }
-}
-    private User resolveCustomer() {
-        Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        if (principal instanceof UserDetails userDetails) {
-            return userRepository.findByEmailIgnoreCase(userDetails.getUsername())
-                    .orElseThrow(() -> new UsernameNotFoundException("Authenticated customer not found"));
-        }
-        throw new UsernameNotFoundException("Authenticated customer required");
-    }
-
-    private Delivery setCoords(Delivery d) {
-    if (d != null) {
-        // Handle Pickup Coordinates
-        if (d.getPickupCoords() != null && !d.getPickupCoords().isEmpty()) {
-            d.setPickupLongitude(d.getPickupCoords().getX());
-            d.setPickupLatitude(d.getPickupCoords().getY());
-        } else {
-            Double pickupLat = deliveryRepository.findPickupLatitudeById(d.getId());
-            Double pickupLong = deliveryRepository.findPickupLongitudeById(d.getId());
-            d.setPickupLatitude(pickupLat != null ? pickupLat : 0.0);
-            d.setPickupLongitude(pickupLong != null ? pickupLong : 0.0);
-        }
-        
-        // Handle Dropoff Coordinates
-        if (d.getDropoffCoords() != null && !d.getDropoffCoords().isEmpty()) {
-            d.setDropoffLongitude(d.getDropoffCoords().getX());
-            d.setDropoffLatitude(d.getDropoffCoords().getY());
-        } else {
-            Double dropoffLat = deliveryRepository.findDropoffLatitudeById(d.getId());
-            Double dropoffLong = deliveryRepository.findDropoffLongitudeById(d.getId());
-            d.setDropoffLatitude(dropoffLat != null ? dropoffLat : 0.0);
-            d.setDropoffLongitude(dropoffLong != null ? dropoffLong : 0.0);
-        }
-    }
-    return d;
-}
-
-
-    /** Parse a WKT POINT string like "POINT(lng lat)" and return {lng, lat}. */
-    private double[] parseWktPoint(String wkt) {
-        String inner = wkt.replaceAll("(?i)^POINT\\s*\\(", "").replaceAll("\\)$", "").trim();
-        String[] parts = inner.split("\\s+");
-        return new double[]{Double.parseDouble(parts[0]), Double.parseDouble(parts[1])};
     }
 
     @Override
-    public Page<DeliveryDto> list(Pageable pageable, String status) {
-        Page<Delivery> entities = deliveryRepository.findAll(pageable);
-        
+    @Transactional(readOnly = true)
+    public Page<DeliveryDto> listDeliveries(UUID actorId, String role, DeliveryStatus status, Pageable pageable) {
+        Page<Delivery> entities;
+
+        if (isPrivilegedRole(role)) {
+            entities = status != null
+                    ? deliveryRepository.findByStatus(status, pageable)
+                    : deliveryRepository.findAll(pageable);
+        } else {
+            entities = status != null
+                    ? deliveryRepository.findByCustomerIdAndStatus(actorId, status, pageable)
+                    : deliveryRepository.findByCustomerId(actorId, pageable);
+        }
+
         List<DeliveryDto> dtos = entities.stream()
                 .map(this::setCoords)
                 .map(DeliveryMapper::toDto)
                 .toList();
-                
+
         return new PageImpl<>(dtos, pageable, entities.getTotalElements());
     }
-
 
     @Override
     @Transactional(readOnly = true)
     public Page<DeliveryDto> getAvailableDeliveries(Pageable pageable) {
         Page<Delivery> entities = deliveryRepository.findUnassignedPending(pageable);
-        
+
         List<DeliveryDto> dtos = entities.stream()
                 .map(this::setCoords)
                 .map(DeliveryMapper::toDto)
                 .toList();
-                
+
         return new PageImpl<>(dtos, pageable, entities.getTotalElements());
     }
 
     @Override
-    public Optional<DeliveryDto> findById(UUID id) {
-        return deliveryRepository.findById(id)
-                .map(this::setCoords)
-                .map(DeliveryMapper::toDto);
+    @Transactional(readOnly = true)
+    public DeliveryDto getById(UUID id, UUID actorId, String role) {
+        Delivery delivery = findAuthorizedDelivery(id, actorId, role);
+        return DeliveryMapper.toDto(setCoords(delivery));
     }
 
     @Override
-    public DeliveryDto reject(UUID id) {
-        // Implementation for delivery rejection (if applicable)
-        return findById(id).orElseThrow(() -> new RuntimeException("Delivery not found: " + id));
+    @Transactional
+    public DeliveryDto updateDelivery(UUID id, DeliveryRequestDTO request, UUID actorId, String role) {
+        Delivery existing = findAuthorizedDelivery(id, actorId, role);
+        DeliveryStatus targetStatus = request.status() != null ? request.status() : existing.getStatus();
+
+        String pickupWkt = formatWktPoint(request.pickupLongitude(), request.pickupLatitude());
+        String dropoffWkt = formatWktPoint(request.dropoffLongitude(), request.dropoffLatitude());
+
+        UUID customerId = existing.getCustomer() != null
+        ? existing.getCustomer().getId()
+        : actorId;
+
+        deliveryRepository.updateDeliveryWithCoords(
+                id,
+                customerId,
+                request.pickupAddress(),
+                pickupWkt,
+                request.dropoffAddress(),
+                dropoffWkt,
+                existing.getDeadline(),
+                request.urgency().toPriority().name(),
+                targetStatus.name(),
+                request.notes() != null ? request.notes() : ""
+        );
+
+        return getById(id, actorId, role);
+    }
+
+    @Override
+    @Transactional
+    public DeliveryDto updateStatus(UUID id, DeliveryStatus nextStatus, UUID actorId, String role) {
+        Delivery existing = findAuthorizedDelivery(id, actorId, role);
+
+        if (!isPrivilegedRole(role) && nextStatus != DeliveryStatus.CANCELLED) {
+            throw new AccessDeniedException("Only dispatchers or admins can set status to " + nextStatus);
+        }
+
+        validateStatusTransition(existing.getStatus(), nextStatus);
+        deliveryRepository.updateStatusById(id, nextStatus);
+        return getById(id, actorId, role);
+    }
+
+    @Override
+    @Transactional
+    public DeliveryDto cancelDelivery(UUID id, UUID actorId, String role) {
+        return updateStatus(id, DeliveryStatus.CANCELLED, actorId, role);
+    }
+
+    @Override
+    @Transactional
+    public DeliveryDto reject(UUID id, UUID actorId, String role) {
+        return updateStatus(id, DeliveryStatus.REJECTED, actorId, role);
+    }
+
+    private Delivery findAuthorizedDelivery(UUID id, UUID actorId, String role) {
+        Delivery delivery = deliveryRepository.findById(id)
+                .orElseThrow(() -> new NoSuchElementException("Delivery not found: " + id));
+
+        UUID ownerId = delivery.getCustomer() != null ? delivery.getCustomer().getId() : null;
+    if (!isPrivilegedRole(role) && !idMatches(ownerId, actorId)) {
+        throw new AccessDeniedException("You do not have access to delivery: " + id);
+    }
+        return delivery;
+    }
+
+    private void validateStatusTransition(DeliveryStatus current, DeliveryStatus next) {
+        if (current == DeliveryStatus.DELIVERED || current == DeliveryStatus.CANCELLED) {
+            throw new IllegalStateException("Cannot transition delivery from terminal status " + current);
+        }
+        if (current == next) {
+            return;
+        }
+    }
+
+    private boolean isPrivilegedRole(String role) {
+        return "admin".equalsIgnoreCase(role) || "dispatcher".equalsIgnoreCase(role);
+    }
+
+    private boolean idMatches(UUID ownerId, UUID actorId) {
+        return ownerId != null && actorId != null && ownerId.equals(actorId);
+    }
+
+    private String formatWktPoint(Double lng, Double lat) {
+        double safeLng = lng != null ? lng : 0.0;
+        double safeLat = lat != null ? lat : 0.0;
+        return "POINT(" + safeLng + " " + safeLat + ")";
+    }
+
+    private User resolveUserByIdOrContext(UUID actorId) {
+        if (actorId != null) {
+            return userRepository.findById(actorId).orElseGet(this::resolveCurrentUser);
+        }
+        return resolveCurrentUser();
+    }
+
+    private User resolveCurrentUser() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getPrincipal() == null) {
+            throw new UsernameNotFoundException("Authenticated customer required");
+        }
+        Object principal = auth.getPrincipal();
+        String email = principal instanceof UserDetails userDetails
+                ? userDetails.getUsername()
+                : principal.toString();
+
+        return userRepository.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new UsernameNotFoundException("Authenticated customer not found"));
+    }
+
+    private Delivery setCoords(Delivery d) {
+        if (d != null) {
+            if (d.getPickupCoords() != null && !d.getPickupCoords().isEmpty()) {
+                d.setPickupLongitude(d.getPickupCoords().getX());
+                d.setPickupLatitude(d.getPickupCoords().getY());
+            } else {
+                Double pickupLat = deliveryRepository.findPickupLatitudeById(d.getId());
+                Double pickupLong = deliveryRepository.findPickupLongitudeById(d.getId());
+                d.setPickupLatitude(pickupLat != null ? pickupLat : 0.0);
+                d.setPickupLongitude(pickupLong != null ? pickupLong : 0.0);
+            }
+
+            if (d.getDropoffCoords() != null && !d.getDropoffCoords().isEmpty()) {
+                d.setDropoffLongitude(d.getDropoffCoords().getX());
+                d.setDropoffLatitude(d.getDropoffCoords().getY());
+            } else {
+                Double dropoffLat = deliveryRepository.findDropoffLatitudeById(d.getId());
+                Double dropoffLong = deliveryRepository.findDropoffLongitudeById(d.getId());
+                d.setDropoffLatitude(dropoffLat != null ? dropoffLat : 0.0);
+                d.setDropoffLongitude(dropoffLong != null ? dropoffLong : 0.0);
+            }
+        }
+        return d;
     }
 }

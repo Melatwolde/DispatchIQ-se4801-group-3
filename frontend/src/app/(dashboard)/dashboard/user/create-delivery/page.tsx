@@ -27,7 +27,10 @@ const MapComponent = dynamic<MapComponentProps>(
 
 const PHOTON_BASE = 'https://photon.komoot.io/api';
 const OSRM_BASE = process.env.NEXT_PUBLIC_OSRM_URL || 'http://localhost:5000';
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '/api/deliveries';
+const BACKEND_BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8080';
+const BACKEND_URL = BACKEND_BASE_URL.endsWith('/api/deliveries')
+  ? BACKEND_BASE_URL
+  : `${BACKEND_BASE_URL.replace(/\/$/, '')}/api/deliveries`;
 const DEBOUNCE_MS = 300;
 
 function formatPhotonAddress(props: PhotonFeature['properties']): string {
@@ -179,12 +182,6 @@ export default function DispatchDashboardPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
-  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
-  const [summaryStats, setSummaryStats] = useState<{
-    distanceKm: number;
-    estimatedTime: string;
-    costBirr: number;
-  } | null>(null);
   const routeAbortRef = useRef<AbortController | null>(null);
 
   /* ── Fetch OSRM route when both coords are set ── */
@@ -240,119 +237,71 @@ export default function DispatchDashboardPage() {
     setDropoffLng(lng);
   }, []);
 
-  const calculateHaversineDistance = useCallback(
-    (lat1: number, lon1: number, lat2: number, lon2: number) => {
-      const toRad = (value: number) => (value * Math.PI) / 180;
-      const R = 6371; // Earth radius in km
-      const dLat = toRad(lat2 - lat1);
-      const dLon = toRad(lon2 - lon1);
-      const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      return R * c;
-    },
-    []
-  );
-
-  const formatDuration = useCallback((hours: number) => {
-    const totalMinutes = Math.round(hours * 60);
-    if (totalMinutes >= 60) {
-      const hrs = Math.floor(totalMinutes / 60);
-      const mins = totalMinutes % 60;
-      return `${hrs} hr${mins ? ` ${mins} min` : ''}`;
-    }
-    return `${totalMinutes} min`;
-  }, []);
-
   const handleSubmit = useCallback(
-    (e: React.FormEvent) => {
+    async (e: React.FormEvent<HTMLFormElement>) => {
       e.preventDefault();
+      if (submitting) return;
+
+      setSubmitting(true);
+      setSubmitStatus('idle');
       setErrorMessage('');
 
-      const distanceKm = calculateHaversineDistance(
-        pickupLat,
-        pickupLng,
-        dropoffLat,
-        dropoffLng
-      );
-      const costBirr = Math.max(0, Math.round(distanceKm * 40));
-      const estimatedTime = formatDuration(distanceKm / 30);
+      const payload: DeliveryRequest = {
+        status: 'PENDING',
+        pickupAddress,
+        pickupLatitude: pickupLat,
+        pickupLongitude: pickupLng,
+        dropoffAddress,
+        dropoffLatitude: dropoffLat,
+        dropoffLongitude: dropoffLng,
+        urgency,
+        notes,
+      };
 
-      setSummaryStats({ distanceKm, costBirr, estimatedTime });
-      setIsSummaryOpen(true);
+      try {
+        const res = await fetch(BACKEND_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          const body = await res.text();
+          throw new Error(body || `HTTP ${res.status}`);
+        }
+
+        setSubmitStatus('success');
+        setPickupAddress('');
+        setPickupLat(0);
+        setPickupLng(0);
+        setDropoffAddress('');
+        setDropoffLat(0);
+        setDropoffLng(0);
+        setRequestedPickupTime('');
+        setDeadline('');
+        setUrgency('NORMAL');
+        setNotes('');
+        setRouteMetrics(null);
+      } catch (err) {
+        setSubmitStatus('error');
+        setErrorMessage(err instanceof Error ? err.message : 'Submission failed');
+      } finally {
+        setSubmitting(false);
+      }
     },
-    [calculateHaversineDistance, formatDuration, pickupLat, pickupLng, dropoffLat, dropoffLng]
-  );
-
-  const handleConfirmPayment = useCallback(async () => {
-    if (!summaryStats) return;
-
-    setSubmitting(true);
-    setSubmitStatus('idle');
-    setErrorMessage('');
-
-    const payload: DeliveryRequest = {
-      status: 'PENDING',
+    [
+      submitting,
       pickupAddress,
-      pickupLatitude: pickupLat,
-      pickupLongitude: pickupLng,
+      pickupLat,
+      pickupLng,
       dropoffAddress,
-      dropoffLatitude: dropoffLat,
-      dropoffLongitude: dropoffLng,
+      dropoffLat,
+      dropoffLng,
       urgency,
       notes,
-    };
-
-    try {
-      const res = await fetch(BACKEND_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        const body = await res.text();
-        throw new Error(body || `HTTP ${res.status}`);
-      }
-
-      setSubmitStatus('success');
-      setPickupAddress('');
-      setPickupLat(0);
-      setPickupLng(0);
-      setDropoffAddress('');
-      setDropoffLat(0);
-      setDropoffLng(0);
-      setRequestedPickupTime('');
-      setDeadline('');
-      setUrgency('NORMAL');
-      setNotes('');
-      setRouteMetrics(null);
-      setIsSummaryOpen(false);
-      setSummaryStats(null);
-    } catch (err) {
-      setSubmitStatus('error');
-      setErrorMessage(err instanceof Error ? err.message : 'Submission failed');
-    } finally {
-      setSubmitting(false);
-    }
-  }, [
-    pickupAddress,
-    pickupLat,
-    pickupLng,
-    dropoffAddress,
-    dropoffLat,
-    dropoffLng,
-    urgency,
-    notes,
-    summaryStats,
-  ]);
-
-  const handleCancelSummary = useCallback(() => {
-    setIsSummaryOpen(false);
-  }, []);
+    ]
+  );
 
   const canSubmit =
     pickupAddress.length > 0 &&
@@ -362,84 +311,6 @@ export default function DispatchDashboardPage() {
 
   return (
     <>
-      {isSummaryOpen && summaryStats && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-        >
-          <div
-            style={{
-              width: 'min(520px, calc(100% - 40px))',
-              background: '#ffffff',
-              borderRadius: '24px',
-              padding: '28px',
-              boxShadow: '0 24px 64px rgba(0, 0, 0, 0.22)',
-              color: '#111827',
-            }}
-          >
-            <h2 style={{ margin: 0, marginBottom: '16px', fontSize: '1.45rem' }}>
-              Delivery Summary
-            </h2>
-            <p style={{ margin: 0, marginBottom: '22px', color: '#6b7280' }}>
-              Review this cost estimate before confirming payment.
-            </p>
-            <div style={{ display: 'grid', gap: '14px', marginBottom: '24px' }}>
-              <div style={{ fontSize: '1rem', lineHeight: 1.6 }}>
-                <strong>⏱️ Avg Delivery Time:</strong> {summaryStats.estimatedTime}
-              </div>
-              <div style={{ fontSize: '1rem', lineHeight: 1.6 }}>
-                <strong>📍 Total Distance:</strong> {summaryStats.distanceKm.toFixed(2)} km
-              </div>
-              <div style={{ fontSize: '1rem', lineHeight: 1.6 }}>
-                <strong>💰 Total Balance to Pay:</strong>{' '}
-                <span style={{ color: '#111827', fontWeight: 700 }}>
-                  {summaryStats.costBirr} ETB
-                </span>
-              </div>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
-              <button
-                type="button"
-                onClick={handleCancelSummary}
-                style={{
-                  padding: '12px 18px',
-                  background: '#f3f4f6',
-                  border: '1px solid #d1d5db',
-                  borderRadius: '12px',
-                  color: '#111827',
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmPayment}
-                disabled={submitting}
-                style={{
-                  padding: '12px 18px',
-                  background: submitting ? '#93c5fd' : '#3b82f6',
-                  border: 'none',
-                  borderRadius: '12px',
-                  color: '#ffffff',
-                  cursor: submitting ? 'not-allowed' : 'pointer',
-                  fontWeight: 700,
-                }}
-              >
-                {submitting ? 'Processing…' : 'Confirm Payment'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       <div className="dispatch-page">
         {/* ── Left sidebar ── */}
         <aside className="dispatch-sidebar">

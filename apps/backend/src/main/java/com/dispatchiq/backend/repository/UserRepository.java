@@ -21,4 +21,5 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     // Added: simple lookup by role to support relaxed fallback selection
     List<User> findByRole(@Param("role") Role role);
+    
 }
