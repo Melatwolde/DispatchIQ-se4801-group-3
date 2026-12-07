@@ -3,6 +3,7 @@ package com.dispatchiq.backend.service.impl;
 import com.dispatchiq.backend.api.dto.AssignmentRequest;
 import com.dispatchiq.backend.api.dto.DeliveryDto;
 import com.dispatchiq.backend.api.dto.request.DeliveryRequestDTO;
+import com.dispatchiq.backend.api.exception.AssignmentValidationException;
 import com.dispatchiq.backend.api.mapper.DeliveryMapper;
 import com.dispatchiq.backend.entity.Delivery;
 import com.dispatchiq.backend.entity.DeliveryStatus;
@@ -76,7 +77,10 @@ public class InMemoryDeliveryService implements DeliveryService {
     @Transactional
     public DeliveryDto createFromRequest(DeliveryRequestDTO request, UUID actorId) {
         User customer = resolveUserByIdOrContext(actorId);
-        DeliveryStatus status = request.status() != null ? request.status() : DeliveryStatus.PENDING;
+        if (request.status() != null && request.status() != DeliveryStatus.PENDING) {
+            throw new AssignmentValidationException("New deliveries must start as PENDING");
+        }
+        DeliveryStatus status = DeliveryStatus.PENDING;
         UUID deliveryId = UUID.randomUUID();
 
         log.info("Creating delivery {} for customer {} with status {}", deliveryId, customer.getId(), status);
@@ -173,7 +177,10 @@ public class InMemoryDeliveryService implements DeliveryService {
     @Transactional
     public DeliveryDto updateDelivery(UUID id, DeliveryRequestDTO request, UUID actorId, String role) {
         Delivery existing = findAuthorizedDelivery(id, actorId, role);
-        DeliveryStatus targetStatus = request.status() != null ? request.status() : existing.getStatus();
+        if (request.status() != null && request.status() != existing.getStatus()) {
+            throw new AssignmentValidationException("Delivery status must be changed through the status endpoint");
+        }
+        DeliveryStatus targetStatus = existing.getStatus();
 
         String pickupWkt = formatWktPoint(request.pickupLongitude(), request.pickupLatitude());
         String dropoffWkt = formatWktPoint(request.dropoffLongitude(), request.dropoffLatitude());
@@ -205,6 +212,9 @@ public class InMemoryDeliveryService implements DeliveryService {
 
         if (!isPrivilegedRole(role) && nextStatus != DeliveryStatus.CANCELLED) {
             throw new AccessDeniedException("Only dispatchers or admins can set status to " + nextStatus);
+        }
+        if (nextStatus == DeliveryStatus.ASSIGNED) {
+            throw new AssignmentValidationException("A delivery becomes ASSIGNED when a driver accepts its assignment");
         }
 
         validateStatusTransition(existing.getStatus(), nextStatus);

@@ -11,6 +11,7 @@ import com.dispatchiq.backend.entity.Assignment;
 import com.dispatchiq.backend.entity.Role;
 import com.dispatchiq.backend.service.AssignmentAcceptService;
 import com.dispatchiq.backend.service.AssignmentService;
+import com.dispatchiq.backend.service.CurrentUserService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -34,19 +35,22 @@ public class AssignmentController {
     private final IdempotencyService idempotencyService;
     private final UserRepository userRepository;
     private final AssignmentRepository assignmentRepository;
+    private final CurrentUserService currentUser;
 
     public AssignmentController(
             AssignmentService assignmentService,
             AssignmentAcceptService assignmentAcceptService,
             IdempotencyService idempotencyService,
             UserRepository userRepository,
-            AssignmentRepository assignmentRepository
+            AssignmentRepository assignmentRepository,
+            CurrentUserService currentUser
     ) {
         this.assignmentService = assignmentService;
         this.assignmentAcceptService = assignmentAcceptService;
         this.idempotencyService = idempotencyService;
         this.userRepository = userRepository;
         this.assignmentRepository = assignmentRepository;
+        this.currentUser = currentUser;
     }
 
     @PostMapping
@@ -77,13 +81,19 @@ public class AssignmentController {
         }
         return ResponseEntity.ok(assignmentService.reassign(publicId, request));
     }
+    private boolean isDispatcherLike() {
+        Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        String email = principal instanceof UserDetails ud ? ud.getUsername() : principal.toString();
+        User user = userRepository.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new UsernameNotFoundException("Authenticated user not found"));
+        return user.getRole() == Role.DISPATCHER || user.getRole() == Role.ADMIN || user.getRole() == Role.MANAGER;
+    }
 
     @PostMapping("/{id}/accept")
     public ResponseEntity<AssignmentAcceptResponse> acceptAssignment(@PathVariable("id") UUID id) {
         UUID driverId = resolveDriverIdForAcceptReject(id);
-        System.out.println("Accept requested for assignmentId=" + id + " on behalf of driverId=" + driverId);
-        AssignmentAcceptResponse response = assignmentAcceptService.acceptAssignment(id, driverId);
-        return ResponseEntity.ok(response);
+        boolean override = isDispatcherLike();
+        return ResponseEntity.ok(assignmentAcceptService.acceptAssignment(id, driverId, override));
     }
 
     @PostMapping("/{id}/reject")
@@ -133,10 +143,6 @@ public class AssignmentController {
     }
 
     private UUID resolveAuthenticatedDriverId() {
-        Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        String email = principal instanceof UserDetails ud ? ud.getUsername() : principal.toString();
-        User user = userRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new UsernameNotFoundException("Authenticated driver not found"));
-        return user.getId();
+        return currentUser.id();
     }
 }

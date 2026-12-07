@@ -10,6 +10,7 @@ import com.dispatchiq.backend.repository.UserRepository;
 import com.dispatchiq.backend.repository.VehicleRepository;
 import com.dispatchiq.backend.security.JwtService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,11 @@ public class AuthService {
     private final VehicleRepository vehicleRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    @Value("${app.admin.registration-email}")
+    private String allowedAdminEmail;
+
+    @Value("${app.admin.registration-password}")
+    private String allowedAdminPassword;
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -55,14 +61,16 @@ public class AuthService {
                 }
             }
         }
+        
 
         String onboardingStatus = (request.getRole() == Role.DISPATCHER) ? "PENDING_APPROVAL" : "APPROVED";
         // Restrict admin registration to the single pre-approved admin account
         if (request.getRole() == Role.ADMIN) {
-            if (!"admin@dispatchiq.com".equalsIgnoreCase(request.getEmail()) || !"password".equals(request.getPassword())) {
-                throw new IllegalArgumentException("Admin registration is restricted");
+        if (allowedAdminPassword == null || allowedAdminPassword.isBlank()
+                || !allowedAdminEmail.equalsIgnoreCase(request.getEmail())
+                || !allowedAdminPassword.equals(request.getPassword())) {
+            throw new IllegalArgumentException("Admin registration is restricted");
             }
-            // admin uses APPROVED onboarding
             onboardingStatus = "APPROVED";
         }
 

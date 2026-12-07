@@ -8,7 +8,7 @@ import jakarta.validation.constraints.NotNull;
 
 @Schema(description = "Inbound delivery creation payload")
 public record DeliveryRequestDTO(
-        @Schema(description = "Processing status; defaults to PENDING when omitted", example = "PENDING")
+        @Schema(description = "New deliveries must be PENDING; updates may only repeat the current status", example = "PENDING")
         DeliveryStatus status,
 
         @NotBlank(message = "pickupAddress is required")

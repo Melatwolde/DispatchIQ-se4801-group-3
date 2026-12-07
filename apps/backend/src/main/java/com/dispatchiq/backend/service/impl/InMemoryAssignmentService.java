@@ -59,6 +59,7 @@ public class InMemoryAssignmentService implements AssignmentService {
                 existing.setNotes(request.notes() != null ? request.notes() : existing.getNotes());
 
                 Assignment saved = assignmentRepository.save(existing);
+                deliveryRepository.updateStatusById(existing.getDelivery().getId(), DeliveryStatus.PENDING);
 
                 return new AssignmentResponse(
                                 saved.getId().toString(),
@@ -126,7 +127,7 @@ public class InMemoryAssignmentService implements AssignmentService {
                                 + ", driverId=" + driver.getId()
                                 + ", status=" + saved.getStatus());
 
-                deliveryRepository.updateStatusById(delivery.getId(), DeliveryStatus.ASSIGNED);
+                deliveryRepository.updateStatusById(delivery.getId(), DeliveryStatus.PENDING);
 
                 System.out.println("Assignment creation success. deliveryId=" + delivery.getId()
                                 + ", driverId=" + driver.getId() + ", assignmentId=" + saved.getId());
@@ -179,7 +180,7 @@ public class InMemoryAssignmentService implements AssignmentService {
                                         "Assignment is already " + assignment.getStatus().name() + ".");
                 }
 
-                deliveryRepository.updateStatusById(delivery.getId(), DeliveryStatus.ASSIGNED);
+                deliveryRepository.updateStatusById(delivery.getId(), DeliveryStatus.PENDING);
 
                 Assignment saved = assignmentRepository.save(assignment);
                 System.out.println("Dispatcher approved assignment. assignmentId=" + saved.getId()

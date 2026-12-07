@@ -3,6 +3,7 @@ package com.dispatchiq.backend.entity;
 import jakarta.persistence.*;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.ColumnTransformer;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.OffsetDateTime;
@@ -24,7 +25,7 @@ public class DriverProfile {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "structural_state", nullable = false, columnDefinition = "driver_structural_state")
-    @org.hibernate.annotations.ColumnTransformer(write = "?::driver_structural_state")
+    @ColumnTransformer(write = "?::driver_structural_state")
     private DriverStructuralState structuralState = DriverStructuralState.AVAILABLE;
 
     @Column(name = "capacity_cap", nullable = false)
@@ -42,4 +43,11 @@ public class DriverProfile {
     @UpdateTimestamp
     @Column(name = "updated_at")
     private OffsetDateTime updatedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "location_source", length = 10)
+    private LocationSource locationSource;
+
+    @Column(name = "location_updated_at")
+    private OffsetDateTime locationUpdatedAt;
 }
