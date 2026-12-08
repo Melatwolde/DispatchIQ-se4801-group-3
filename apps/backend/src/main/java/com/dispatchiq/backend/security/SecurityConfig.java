@@ -46,9 +46,9 @@ public class SecurityConfig {
                                 "/api/geospatial/**")
                         .permitAll()
 
-                        .requestMatchers("/api/deliveries/**").hasAnyAuthority("CUSTOMER", "DISPATCHER", "ADMIN")
+                        .requestMatchers("/api/deliveries/**")
+                        .hasAnyAuthority("CUSTOMER", "DISPATCHER", "ADMIN")
 
-                        // Fixed: Changed hasRole to hasAuthority
                         .requestMatchers("/api/v1/admin/**", "/api/v1/audit/**")
                         .hasAuthority("ADMIN")
 
@@ -57,6 +57,7 @@ public class SecurityConfig {
 
                         .requestMatchers(
                                 "/api/v1/driver/**",
+                                "/api/v1/drivers/**",
                                 "/api/v1/assignments/my-pending",
                                 "/api/v1/assignments/*/accept",
                                 "/api/v1/assignments/*/reject")

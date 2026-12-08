@@ -45,8 +45,9 @@ export interface MapComponentProps {
   dropoffLng: number;
   dropoffAddress: string;
   routeMetrics: RouteMetrics | null;
+  driverLat?: number | null;
+  driverLng?: number | null;
 }
-
 const DEFAULT_CENTER: [number, number] = [9.0192, 38.7525];
 const DEFAULT_ZOOM = 13;
 
@@ -98,9 +99,12 @@ export default function MapComponent({
   dropoffLng,
   dropoffAddress,
   routeMetrics,
+  driverLat,
+  driverLng,
 }: MapComponentProps) {
   const hasPickup = pickupLat !== 0 && pickupLng !== 0;
   const hasDropoff = dropoffLat !== 0 && dropoffLng !== 0;
+  const hasDriver = driverLat != null && driverLng != null;
 
   const routePositions: [number, number][] = useMemo(() => {
     if (!routeMetrics?.geometry?.coordinates) return [];
@@ -156,6 +160,17 @@ export default function MapComponent({
                 <strong style={{ color: '#ef4444' }}>⬤ Drop-off</strong>
                 <br />
                 <span style={{ fontSize: 12, color: '#666' }}>{dropoffAddress || 'Selected location'}</span>
+              </div>
+            </Popup>
+          </Marker>
+        )}
+        {hasDriver && (
+          <Marker position={[driverLat, driverLng]}>
+            <Popup>
+              <div style={{ minWidth: 140 }}>
+                <strong style={{ color: '#22c55e' }}>⬤ Driver</strong>
+                <br />
+                <span style={{ fontSize: 12, color: '#666' }}>Live location</span>
               </div>
             </Popup>
           </Marker>

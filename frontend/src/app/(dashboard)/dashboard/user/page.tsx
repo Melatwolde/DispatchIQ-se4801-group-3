@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { StatCard } from '../../../../components/ui/StatCard';
 import { DataTable } from '../../../../components/ui/DataTable';
+import TrackingPanel from '@/components/tracking/TrackingPanel';
 import { Package, Clock, CheckCircle, Plus } from 'lucide-react';
 
 interface DeliveryItem {
@@ -33,6 +34,7 @@ function formatDeliveryDate(value: string) {
 export default function UserDashboard() {
   const router = useRouter();
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,6 +94,7 @@ export default function UserDashboard() {
     () =>
       deliveries.map((delivery) => ({
         id: delivery.id.slice(0, 8),
+        fullId: delivery.id,
         date: formatDeliveryDate(delivery.requestedPickupTime),
         origin: delivery.pickupAddress,
         status: delivery.status,
@@ -128,6 +131,11 @@ export default function UserDashboard() {
         <div className="col-span-4"><StatCard title="Completed Life-time" value={String(completedLifetimeCount)} icon={CheckCircle} /></div>
       </div>
 
+      {selectedId && (
+        <div style={{ marginBottom: '24px' }}>
+          <TrackingPanel deliveryId={selectedId} />
+        </div>
+      )}
 
       <div style={{
         display: 'flex',
@@ -136,7 +144,6 @@ export default function UserDashboard() {
         marginBottom: '20px'
       }}>
         <h2 style={{ fontSize: '18px', fontWeight: 600, margin: 0 }}>Delivery History</h2>
-
 
         <button
           onClick={() => router.push('/dashboard/user/create-delivery')}
@@ -158,7 +165,6 @@ export default function UserDashboard() {
         </button>
       </div>
 
-      {/* Data Table */}
       {loading ? (
         <div style={{ padding: '24px', background: '#111827', borderRadius: '16px', color: '#f9fafb' }}>
           Loading deliveries...
@@ -171,9 +177,9 @@ export default function UserDashboard() {
         <DataTable
           data={tableData}
           columns={columns}
+          onRowClick={(row) => setSelectedId(row.fullId)}
         />
-      )
-    }
+      )}
     </div>
   );
 }

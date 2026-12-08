@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/drivers/me")
-@PreAuthorize("hasAuthority('DRIVER')")
+@PreAuthorize("hasAnyAuthority('DRIVER', 'DISPATCHER')")
 public class DriverLocationController {
 
     private final DriverLocationService service;

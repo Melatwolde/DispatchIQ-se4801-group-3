@@ -33,6 +33,8 @@ public interface AssignmentRepository extends JpaRepository<Assignment, UUID> {
     List<Assignment> findByDriverIdAndStatusInOrderByCreatedAtDesc(UUID driverId, List<AssignmentStatus> statuses);
 
     List<Assignment> findByStatusOrderByCreatedAtDesc(AssignmentStatus status);
+    
+    List<Assignment> findByStatusInOrderByCreatedAtDesc(List<AssignmentStatus> statuses);
 
     @Query("SELECT a FROM Assignment a WHERE a.delivery.status = :status ORDER BY a.createdAt DESC")
     List<Assignment> findByDeliveryStatusOrderByCreatedAtDesc(@Param("status") DeliveryStatus status);
